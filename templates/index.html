@@ -1,74 +1,68 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ReuniteAI | Upload</title>
+    <title>REUNITE AI | Case Entry</title>
     <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 </head>
-
 <body>
     <nav class="navbar">
-        <a href="/" class="brand">
-            <i class="fas fa-search-location"></i> ReuniteAI
-        </a>
+        <div class="brand">
+            <i class="fas fa-shield-halved"></i> REUNITE AI SYSTEM
+        </div>
     </nav>
 
-    <div class="main-layout" style="display: block;">
-        <div class="upload-wrapper">
-            <h1 style="color: var(--text-main);">ReuniteAI - Video Scanner</h1>
-            <p style="color: var(--text-muted); margin-bottom: 2rem;">
-                Upload a clear photo to automatically scan all {{ video_count }} videos in the archive.
-            </p>
-
-            {% with messages = get_flashed_messages(category_filter=["error"]) %}
-            {% if messages %}
-            {% for message in messages %}
-            <div style="background: #fee2e2; color: #b91c1c; padding: 1rem; border-radius: 8px; margin-bottom: 1rem;">
-                {{ message }}
+    <div class="home-container">
+        <div class="card">
+            <div style="margin-bottom: 2rem;">
+                <i class="fas fa-fingerprint" style="font-size: 4rem; color: var(--primary); margin-bottom: 1.5rem;"></i>
+                <h1 style="font-size: 2.5rem; font-weight: 800; margin-bottom: 0.5rem; letter-spacing: -0.02em;">New Investigation</h1>
+                <p style="color: var(--text-secondary); font-size: 1.1rem;">Upload a target identity signature to begin parallel scanning across all connected CCTV nodes.</p>
             </div>
-            {% endfor %}
-            {% endif %}
-            {% endwith %}
 
             <form action="/upload" method="post" enctype="multipart/form-data">
-                <div class="upload-box" onclick="document.getElementById('child_photo').click()">
-                    <i class="fas fa-cloud-upload-alt"
-                        style="font-size: 3rem; color: var(--secondary); margin-bottom: 1rem;"></i>
-                    <h3 style="margin: 0; color: var(--text-main);">Click to Upload Photo</h3>
-                    <p style="color: var(--text-muted); margin-top: 0.5rem;">JPG or PNG</p>
-                    <input type="file" name="child_photo" id="child_photo" style="display: none;" accept="image/*"
-                        required onchange="previewFile()">
+                <div style="background: rgba(0,0,0,0.3); border: 2px dashed var(--border-color); border-radius: 20px; padding: 3rem 2rem; margin-bottom: 2rem; cursor: pointer; transition: all 0.3s;" 
+                     onclick="document.getElementById('child_photo').click()"
+                     onmouseover="this.style.borderColor='var(--secondary)'"
+                     onmouseout="this.style.borderColor='var(--border-color)'">
+                    <i class="fas fa-user-plus" style="font-size: 2.5rem; color: var(--text-secondary); margin-bottom: 1rem;"></i>
+                    <h3 style="margin: 0; color: var(--text-primary);">Select Target Photo</h3>
+                    <p style="color: #64748b; font-size: 0.85rem; margin-top: 0.5rem;">Secure biometric format (JPG, PNG)</p>
+                    <input type="file" name="child_photo" id="child_photo" style="display: none;" accept="image/*" required onchange="previewFile()">
                 </div>
 
-                <div id="preview-area" style="display: none; margin-top: 2rem;">
-                    <p style="color: var(--text-muted);">Preview:</p>
-                    <img id="preview" src="#" alt="Preview"
-                        style="max-width: 150px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">
-                </div>
-
-                <div style="margin-top: 2rem;">
-                    <button type="submit" class="btn-primary">
-                        <i class="fas fa-bolt"></i> Start AI Investigation
-                    </button>
-                </div>
-            </form>
-
-            {% if video_count == 0 %}
-            <div
-                style="background: #fef2f2; border: 1px solid #fee2e2; padding: 1rem; border-radius: 8px; margin-top: 2rem; color: #b91c1c; display: flex; align-items: center; gap: 1rem; text-align: left;">
-                <i class="fas fa-exclamation-circle text-xl"></i>
-                <div>
-                    <strong>System Error: No Videos Found</strong>
-                    <div style="font-size: 0.9rem; margin-top: 0.25rem;">Please add video files (.mp4) to the
-                        <code>cctv_videos/</code> folder before scanning.
+                <div id="preview-area" style="display: none; margin-bottom: 2.5rem; animation: fadeIn 0.5s ease;">
+                    <p style="color: var(--text-secondary); font-size: 0.8rem; margin-bottom: 1rem; text-transform: uppercase; font-weight: 700;">Signature Preview</p>
+                    <div style="display: inline-block; padding: 4px; background: var(--primary); border-radius: 12px; box-shadow: 0 0 20px rgba(14, 165, 233, 0.3);">
+                        <img id="preview" src="#" alt="Preview" style="max-width: 200px; display: block; border-radius: 8px;">
                     </div>
                 </div>
+
+                <button type="submit" class="trigger-btn" style="background: var(--primary); color: #fff; border-radius: 100px;">
+                    <i class="fas fa-play"></i> INITIATE AI SEARCH
+                </button>
+            </form>
+
+            <div style="margin-top: 3rem; padding-top: 2rem; border-top: 1px solid #1e293b; display: flex; justify-content: center; gap: 3rem;">
+                <div style="text-align: center;">
+                    <div style="font-size: 1.5rem; font-weight: 800; color: #fff;">{{ video_count }}</div>
+                    <div style="font-size: 0.7rem; color: #64748b; text-transform: uppercase; font-weight: 700;">Streams Found</div>
+                </div>
+                <div style="text-align: center;">
+                    <div style="font-size: 1.5rem; font-weight: 800; color: #fff;">SOTA</div>
+                    <div style="font-size: 0.7rem; color: #64748b; text-transform: uppercase; font-weight: 700;">AI Engine</div>
+                </div>
             </div>
-            {% endif %}
         </div>
+
+        {% if video_count == 0 %}
+        <div style="background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.2); border-radius: 12px; padding: 1rem; display: flex; align-items: center; gap: 1rem; color: #fca5a5;">
+            <i class="fas fa-triangle-exclamation"></i>
+            <span style="font-size: 0.9rem;">NO VIDEO STREAMS DETECTED. PLEASE ADD FOOTAGE TO <code>cctv_videos/</code></span>
+        </div>
+        {% endif %}
     </div>
 
     <script>
@@ -76,11 +70,10 @@
             const preview = document.getElementById('preview');
             const previewArea = document.getElementById('preview-area');
             const fileInput = document.getElementById('child_photo');
-
             const file = fileInput.files[0];
             if (file) {
                 const reader = new FileReader();
-                reader.onload = function (e) {
+                reader.onload = (e) => {
                     preview.src = e.target.result;
                     previewArea.style.display = "block";
                 }
@@ -88,6 +81,8 @@
             }
         }
     </script>
+    <style>
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
 </body>
-
 </html>

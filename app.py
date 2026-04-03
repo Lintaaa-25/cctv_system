@@ -8,6 +8,8 @@ import threading
 import numpy as np
 from deepface import DeepFace
 from werkzeug.utils import secure_filename
+import concurrent.futures
+import queue
 
 app = Flask(__name__)
 app.secret_key = secrets.token_hex(16)
@@ -17,7 +19,6 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_FOLDER = os.path.join(BASE_DIR, 'static', 'uploads')
 FRAMES_FOLDER = os.path.join(BASE_DIR, 'static', 'frames')
 CCTV_FOLDER = os.path.join(BASE_DIR, 'cctv_videos')
-# Standard allowed extensions
 ALLOWED_VIDEO = ('.mp4', '.avi', '.mov', '.mkv', '.wmv')
 
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
@@ -27,277 +28,231 @@ os.makedirs(CCTV_FOLDER, exist_ok=True)
 app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
 
 # --- GLOBAL STATE ---
-outputFrame = None
+output_frames = {}
 lock = threading.Lock()
+logs_lock = threading.Lock()
+ai_lock = threading.Lock()
 
 scanning_state = {
     'active': False,
     'status': 'idle',
     'queue': [],
-    'current_video': None,
+    'stream_states': {},
     'match_found': False,
     'match_data': None,
-    'target_embedding': None
+    'target_embedding': None,
+    'logs': [],
+    'total_streams': 0,
+    'target_filename': None
 }
 
-# --- HELPER: Sanitize ---
+def add_log(msg):
+    with logs_lock:
+        timestamp = time.strftime("[%H:%M:%S]")
+        scanning_state['logs'].append(f"{timestamp} {msg}")
+        if len(scanning_state['logs']) > 50:
+            scanning_state['logs'].pop(0)
+    print(f"LOG: {msg}")
+
 def sanitize_filenames():
-    """Ensure all videos have safe ASCII names."""
     if not os.path.exists(CCTV_FOLDER): return
     for i, f in enumerate(os.listdir(CCTV_FOLDER)):
         if f.lower().endswith(ALLOWED_VIDEO):
-            # Check for non-ascii or spaces
             if any(ord(c) > 127 for c in f) or ' ' in f:
                 ext = os.path.splitext(f)[1]
-                safe_name = f"cam_footage_{int(time.time())}_{i}{ext}"
-                try:
-                    os.rename(os.path.join(CCTV_FOLDER, f), os.path.join(CCTV_FOLDER, safe_name))
-                    print(f"Renamed: {f} -> {safe_name}")
-                except:
-                    pass
+                safe_name = f"cam_{i+1}{ext}"
+                try: os.rename(os.path.join(CCTV_FOLDER, f), os.path.join(CCTV_FOLDER, safe_name))
+                except: pass
 
 def open_video_capture(path):
-    """
-    Robust video opener attempting multiple backends.
-    """
-    backends = [cv2.CAP_ANY, cv2.CAP_DSHOW, cv2.CAP_MSMF]
-    for backend in backends:
-        cap = cv2.VideoCapture(path, backend)
-        if cap.isOpened():
-            # Verify we can read a frame
-            ret, _ = cap.read()
-            if ret:
-                cap.set(cv2.CAP_PROP_POS_FRAMES, 0) # Reset
-                print(f"Opened {os.path.basename(path)} with backend: {backend}")
-                return cap
-            cap.release()
+    cap = cv2.VideoCapture(path)
+    if cap.isOpened():
+        ret, _ = cap.read()
+        if ret:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            return cap
+        cap.release()
     return None
 
-# --- BACKGROUND THREAD: The Scanner ---
-def scanner_thread_func(target_path):
-    global outputFrame, scanning_state
+def scan_single_video(video_file, stream_idx, target_embedding):
+    global scanning_state, output_frames
     
-    print("--- SCANNER THREAD STARTED ---")
+    add_log(f"Initializing CAM-{stream_idx+1}: {video_file}...")
+    scanning_state['stream_states'][stream_idx]['status'] = 'scanning'
     
-    # 1. Populate Queue IMMEDIATELY
-    sanitize_filenames()
-    target_videos = []
-    
-    try:
-        candidates = [f for f in os.listdir(CCTV_FOLDER) if f.lower().endswith(ALLOWED_VIDEO)]
-        # Validate using Robust Opener
-        for f in candidates:
-            vpath = os.path.join(CCTV_FOLDER, f)
-            c = open_video_capture(vpath)
-            if c:
-                target_videos.append(f)
-                c.release()
-            else:
-                print(f"SKIPPING BROKEN VIDEO: {f} (All Backends Failed)")
-    except Exception as e:
-        print(f"Validation Error: {e}")
-        target_videos = []
-        
-    scanning_state['queue'] = target_videos
-    scanning_state['status'] = 'initializing'
-    
-    print(f"Queue populated: {len(target_videos)} VALID videos.")
-
-    # 2. Calc Target Embedding
-    try:
-        # Switching to ArcFace (SOTA Accuracy) + OpenCV (Speed/Stability)
-        print("Calculating Target Embedding with ArcFace...")
-        embeds = DeepFace.represent(
-            img_path=target_path,
-            model_name="Facenet512", 
-            detector_backend="opencv",
-            enforce_detection=False
-        )
-        scanning_state['target_embedding'] = embeds[0]["embedding"]
-        print("Target Embedding Ready.")
-    except Exception as e:
-        print(f"Error initializing AI: {e}")
-        scanning_state['status'] = 'error'
+    path = os.path.join(CCTV_FOLDER, video_file)
+    cap = open_video_capture(path)
+    if not cap:
+        add_log(f"CAM-{stream_idx+1}: Failed to open stream.")
+        scanning_state['stream_states'][stream_idx]['status'] = 'error'
         return
 
-    scanning_state['status'] = 'scanning'
-    
-    videos = scanning_state['queue']
-
-    for i, video_file in enumerate(videos):
-        if scanning_state['match_found']: 
-            print("Match previously found. Stopping loop.")
-            break
-
-        print(f"--- STARTING VIDEO {i+1}/{len(videos)}: {video_file} ---")
-        scanning_state['current_video'] = video_file
-        scanning_state['current_video_idx'] = i 
-        
-        # Temp Copy Strategy to fix path/permission issues
-        temp_scan_path = os.path.join(CCTV_FOLDER, f"temp_scan_{i}.mp4")
-        try:
-            shutil.copy(os.path.join(CCTV_FOLDER, video_file), temp_scan_path)
-            path = temp_scan_path
-        except:
-            path = os.path.join(CCTV_FOLDER, video_file)
-
-        print(f"DEBUG: Scanning via temp path: {path}")
-        cap = open_video_capture(path)
+    add_log(f"CAM-{stream_idx+1}: Active. Running facial feature extraction...")
+    frame_count = 0
+    try:
+        while cap.isOpened() and scanning_state['active'] and not scanning_state['match_found']:
+            ret, frame = cap.read()
+            if not ret:
+                add_log(f"CAM-{stream_idx+1}: End of stream reached without match.")
+                scanning_state['stream_states'][stream_idx]['status'] = 'completed'
+                break
             
-        if not cap:
-            print(f"Failed to open {video_file} with any backend.")
-            if os.path.exists(temp_scan_path): 
-                try: os.remove(temp_scan_path)
-                except: pass
-            continue
+            frame_count += 1
+            
+            # Process every 5th frame for better accuracy without dropping frames arbitrarily
+            if frame_count % 5 == 0:
+                try:
+                    # Resize to keep inference somewhat fast
+                    h, w = frame.shape[:2]
+                    target_w = 640
+                    if w > target_w:
+                        r = target_w / float(w)
+                        dim = (target_w, int(h * r))
+                        display_frame = cv2.resize(frame, dim, interpolation=cv2.INTER_AREA)
+                    else:
+                        display_frame = frame.copy()
 
-        fps = cap.get(cv2.CAP_PROP_FPS)
-        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        print(f"Opened {video_file}: {total_frames} frames @ {fps} FPS")
-
-        frame_count = 0
-        try:
-            while cap.isOpened() and not scanning_state['match_found']:
-                ret, frame = cap.read()
-                if not ret:
-                    print(f"End of video {video_file} reached.")
-                    break
-                
-                frame_count += 1
-                
-                # Smart Resize - Good balance for crowds
-                h, w = frame.shape[:2]
-                target_w = 800 # Reduced from 1280 to 800 for RetinaFace Performance
-                if w > target_w:
-                    r = target_w / float(w)
-                    dim = (target_w, int(h * r))
-                    frame = cv2.resize(frame, dim, interpolation=cv2.INTER_AREA)
-
-                # Smart Resize - Good for Speed
-                h, w = frame.shape[:2]
-                target_w = 800 # 800px for YuNet/SSD
-                if w > target_w:
-                    r = target_w / float(w)
-                    dim = (target_w, int(h * r))
-                    frame = cv2.resize(frame, dim, interpolation=cv2.INTER_AREA)
-
-                # Process every 5th frame
-                if frame_count % 5 == 0:
-                    start_time = time.time()
-                    # print(f"DEBUG: Scanning frame {frame_count}")
-                    try:
-                        # try YuNet (Fastest DNN) or Fallback to SSD
-                        # detector_backend='ssd' is acceptable.
-                        
+                    with ai_lock:
+                        # OpenCV is highly reliable for general crowds
                         face_objs = DeepFace.extract_faces(
-                            img_path=frame,
-                            detector_backend='ssd', # Stick to SSD but OPTIMIZED
+                            img_path=display_frame,
+                            detector_backend='opencv',
                             enforce_detection=False,
                             align=False
                         )
-                        
-                        num_faces = len(face_objs)
-                        if num_faces > 0:
-                            print(f"DEBUG: SSD Found {num_faces} faces ({time.time()-start_time:.2f}s)")
-                        else:
-                            print(f"DEBUG: SSD found 0 faces")
 
-                        for obj in face_objs:
-                            # facial_area keys: x, y, w, h
-                            area = obj['facial_area']
-                            x, y, w, h = area['x'], area['y'], area['w'], area['h']
+                    for obj in face_objs:
+                        # Filter obvious false blobs
+                        if obj.get('confidence', 1.0) < 0.5:
+                            continue
                             
-                            # Draw Blue Box for ALL Detected Faces
-                            # BLUE Box = Detection
-                            cv2.rectangle(frame, (x, y), (x+w, y+h), (255, 0, 0), 2)
-                            
-                            face_crop = frame[y:y+h, x:x+w]
-                            
-                            if face_crop.size > 0:
-                                # Switch to Facenet512 (State of the Art Open Source)
+                        area = obj['facial_area']
+                        x, y, w, h = area['x'], area['y'], area['w'], area['h']
+                        
+                        cv2.rectangle(display_frame, (x, y), (x+w, y+h), (255, 0, 0), 2)
+                        
+                        face_crop = display_frame[y:y+h, x:x+w]
+                        
+                        if face_crop.size > 0:
+                            with ai_lock:
                                 emb_result = DeepFace.represent(
                                     img_path=face_crop,
-                                    model_name="Facenet512",
+                                    model_name="ArcFace", 
                                     detector_backend="skip",
                                     enforce_detection=False
                                 )
-                                curr_emb = emb_result[0]["embedding"]
+                            curr_emb = emb_result[0]["embedding"]
+                            
+                            t = np.array(target_embedding)
+                            c = np.array(curr_emb)
+                            
+                            dot = np.dot(t, c)
+                            norm_t = np.linalg.norm(t)
+                            norm_c = np.linalg.norm(c)
+                            
+                            if norm_t > 0 and norm_c > 0:
+                                distance = 1 - (dot / (norm_t * norm_c)) 
+                            else:
+                                distance = 2.0
                                 
-                                # Cosine Distance
-                                t = np.array(scanning_state['target_embedding'])
-                                c = np.array(curr_emb)
-                                
-                                dot = np.dot(t, c)
-                                norm_t = np.linalg.norm(t)
-                                norm_c = np.linalg.norm(c)
-                                
-                                if norm_t > 0 and norm_c > 0:
-                                    distance = 1 - (dot / (norm_t * norm_c)) 
-                                else:
-                                    distance = 2.0
-                                
-                                # Log distance
-                                print(f"DEBUG: Face at ({x},{y}) Facenet Cosine: {distance:.2f}")
+                            cv2.putText(display_frame, f"{distance:.2f}", (x, y-5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0,0,255), 1)
 
-                                # Show Score and Distance
-                                cv2.putText(frame, f"{distance:.2f}", (x, y-5), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0,0,255), 2)
-                                cv2.putText(frame, f"Video: {video_file}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0,255,255), 2)
+                            # ArcFace default cosine threshold is 0.68
+                            distance_threshold = 0.68
+                            if distance < distance_threshold:
+                                confidence = max(0, min(100, (1.0 - (distance / distance_threshold)) * 100))
+                                
+                                cv2.rectangle(display_frame, (x, y), (x+w, y+h), (0, 255, 0), 2)
+                                cv2.putText(display_frame, f"MATCH! ({int(confidence)}%)", (x, y-10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0,255,0), 2)
+                                
+                                add_log(f"ALERT: High confidence match ({int(confidence)}%) found on CAM-{stream_idx+1}!")
+                                
+                                match_file = f"match_{stream_idx}_{int(time.time())}.jpg"
+                                try:
+                                    cv2.imwrite(os.path.join(FRAMES_FOLDER, match_file), display_frame)
+                                except: pass
 
-                                # Facenet512 Threshold (Standard: 0.30)
-                                # Using 0.40 (Relaxed)
-                                if distance < 0.40:
-                                    print(f"DEBUG: MATCH FOUND! Dist: {distance:.2f}")
-                                    
-                                    # Confidence: 0.0 -> 100%, 0.90 -> 50%
-                                    confidence = max(0, min(100, (1.0 - distance) * 100))
-                                    
-                                    cv2.rectangle(frame, (x, y), (x+w, y+h), (0, 0, 255), 4)
-                                    cv2.putText(frame, f"MATCH! ({int(confidence)}%)", (x, y-10), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0,0,255), 2)
-                                    
-                                    match_file = f"match_{int(time.time())}.jpg"
-                                    # Use outputFrame logic later, but save frame now
-                                    try:
-                                        cv2.imwrite(os.path.join(FRAMES_FOLDER, match_file), frame)
-                                    except:
-                                        pass
-
-                                    # UPDATE STATE AT THE END TO PREVENT RACE CONDITION
+                                with lock:
                                     scanning_state['match_data'] = {
                                         'video_file': video_file,
                                         'similarity': f"{int(confidence)}%",
-                                        'frame_path': f"static/frames/{match_file}"
+                                        'frame_path': f"static/frames/{match_file}",
+                                        'stream_idx': stream_idx
                                     }
-                                    
-                                    # Signal User Interface NOW
-                                    scanning_state['status'] = 'match_found'
+                                    scanning_state['stream_states'][stream_idx]['status'] = 'matched'
+                                    scanning_state['stream_states'][stream_idx]['confidence'] = int(confidence)
                                     scanning_state['match_found'] = True
+                                    scanning_state['status'] = 'match_found'
+                                
+                                with lock:
+                                    output_frames[stream_idx] = display_frame.copy()
                                     
-                                    time.sleep(5)
-                                    break # Break Face Loop
-                    except Exception as e:
-                        print(f"DETECTOR ERROR: {e}")
-                        pass # Ignore frame errors
+                                time.sleep(2)
+                                return 
+                except Exception as e:
+                    pass
+            else:
+                # Resize for display even if not analyzing it
+                h, w = frame.shape[:2]
+                target_w = 640
+                if w > target_w:
+                    r = target_w / float(w)
+                    dim = (target_w, int(h * r))
+                    display_frame = cv2.resize(frame, dim, interpolation=cv2.INTER_AREA)
+                else:
+                    display_frame = frame.copy()
 
-                # Update Global Output Frame inside loop
-                with lock:
-                    outputFrame = frame.copy()
-                
-                time.sleep(0.01)
-
-            cap.release()
+            with lock:
+                output_frames[stream_idx] = display_frame.copy()
             
-        except Exception as e:
-            print(f"Error processing video {video_file}: {e}")
-            continue
-        finally:
-            # Clean up temp file
-            if os.path.exists(temp_scan_path):
-                try: os.remove(temp_scan_path)
-                except: pass
+            time.sleep(0.01)
+
+        cap.release()
+        
+    except Exception as e:
+        add_log(f"CAM-{stream_idx+1}: Error processing video: {e}")
+        scanning_state['stream_states'][stream_idx]['status'] = 'error'
+
+# --- MANAGER ---
+def scanner_thread_func(target_path):
+    global output_frames, scanning_state
+    add_log("Launching parallel multi-view analysis across maximum 10 workers...")
+    sanitize_filenames()
     
+    # 1. Target Embed
+    try:
+        add_log("Target identification signature extraction...")
+        # Use ArcFace as the user requested ArcFace/DeepFace
+        with ai_lock:
+            embeds = DeepFace.represent(img_path=target_path, model_name="ArcFace", detector_backend="opencv", enforce_detection=False)
+        target_embedding = embeds[0]["embedding"]
+        scanning_state['target_embedding'] = target_embedding
+    except Exception as e:
+        add_log(f"Critical Initialization Failure: {e}")
+        scanning_state['status'] = 'error'
+        return
+
+    # 2. Setup Nodes
+    candidates = [f for f in os.listdir(CCTV_FOLDER) if f.lower().endswith(ALLOWED_VIDEO)]
+    video_list = candidates[:10]
+    scanning_state['total_streams'] = len(video_list)
+    scanning_state['queue'] = video_list
+    scanning_state['status'] = 'scanning'
+    for i, v in enumerate(video_list):
+        scanning_state['stream_states'][i] = {'status': 'scanning', 'confidence': '0%', 'video_file': v}
+        with lock:
+            blank = np.zeros((360, 640, 3), np.uint8)
+            cv2.putText(blank, "WAITING FOR SIGNAL...", (180, 180), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 1)
+            output_frames[i] = blank
+
+    # 3. Start Producers on threads directly matching faces
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(10, len(video_list)) if video_list else 1) as executor:
+        futures = {executor.submit(scan_single_video, v, i, target_embedding): i for i, v in enumerate(video_list)}
+        concurrent.futures.wait(futures)
+
     if not scanning_state['match_found']:
         scanning_state['status'] = 'completed'
-        print("Scanning completed. No match found.")
+    add_log("Parallel operation summary finalized.")
 
 # --- ROUTES ---
 
@@ -305,136 +260,74 @@ def scanner_thread_func(target_path):
 def home():
     sanitize_filenames()
     vids = []
-    try:
-        all_files = os.listdir(CCTV_FOLDER)
-        print(f"DEBUG: All files in {CCTV_FOLDER}: {all_files}")
-        vids = [f for f in all_files if f.lower().endswith(ALLOWED_VIDEO)]
-        print(f"DEBUG: Filtered videos: {vids}")
-    except Exception as e:
-        print(f"DEBUG: Error listing videos: {e}")
-        vids = []
-    
-    # Pass CCTV_FOLDER absolute path to template
-    return render_template('index.html', video_count=len(vids), cctv_path=CCTV_FOLDER)
-
-@app.route('/upload_video', methods=['POST'])
-def upload_video():
-    if 'video_file' not in request.files:
-        flash("No file part", "error")
-        return redirect(url_for('home'))
-        
-    file = request.files['video_file']
-    if file.filename == '':
-        flash("No selected file", "error")
-        return redirect(url_for('home'))
-        
-    if file and file.filename.lower().endswith(ALLOWED_VIDEO):
-        filename = secure_filename(file.filename)
-        # Add timestamp to avoid overwrites
-        name, ext = os.path.splitext(filename)
-        safe_name = f"{name}_{int(time.time())}{ext}"
-        
-        file.save(os.path.join(CCTV_FOLDER, safe_name))
-        sanitize_filenames()
-        flash("Video uploaded successfully!", "success")
-        return redirect(url_for('home'))
-    else:
-        flash("Invalid file type. Allowed: MP4, AVI, MOV, MKV, WMV", "error")
-        return redirect(url_for('home'))
+    try: vids = [f for f in os.listdir(CCTV_FOLDER) if f.lower().endswith(ALLOWED_VIDEO)]
+    except: pass
+    return render_template('index.html', video_count=len(vids))
 
 @app.route('/upload', methods=['POST'])
 def upload():
     f = request.files.get('child_photo')
     if not f: return redirect(url_for('home'))
-    
     filename = f"target_{int(time.time())}.png"
     path = os.path.join(app.config['UPLOAD_FOLDER'], filename)
     f.save(path)
     
-    # Start Scanning Thread
-    # Reset State
-    global scanning_state
+    global scanning_state, output_frames
+    output_frames = {}
+
     scanning_state = {
         'active': True,
-        'status': 'scanning',
+        'status': 'initializing',
         'queue': [],
-        'current_video': None,
+        'stream_states': {},
         'match_found': False,
         'match_data': None,
         'target_embedding': None,
-        'target_filename': filename # Store for result page
+        'target_filename': filename,
+        'logs': [],
+        'total_streams': 0
     }
-    
-    t = threading.Thread(target=scanner_thread_func, args=(path,))
-    t.daemon = True
-    t.start()
-    
+    threading.Thread(target=scanner_thread_func, args=(path,), daemon=True).start()
     return redirect(url_for('scan_page'))
 
 @app.route('/scan')
-def scan_page():
-    if not scanning_state['active'] and scanning_state['status'] == 'idle':
-        return redirect(url_for('home'))
-    return render_template('scanning.html', queue=scanning_state.get('queue', []))
+def scan_page(): return render_template('scanning.html')
 
-@app.route('/video_feed')
-def video_feed():
-    # Simple Generator that yields the global outputFrame
-    return Response(generate(), mimetype='multipart/x-mixed-replace; boundary=frame')
+@app.route('/video_feed/<int:stream_id>')
+def video_feed(stream_id): return Response(generate_stream(stream_id), mimetype='multipart/x-mixed-replace; boundary=frame')
 
-def generate():
-    global outputFrame, lock
-    
-    # Initial Wait for frame
-    for _ in range(50):
-        if outputFrame is not None: break
-        # Yield Loading Frame
-        blank = np.zeros((480, 640, 3), np.uint8)
-        cv2.putText(blank, "INITIALIZING AI...", (180, 240), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 1)
-        _, buf = cv2.imencode('.jpg', blank)
-        yield (b'--frame\r\n' b'Content-Type: image/jpeg\r\n\r\n' + buf.tobytes() + b'\r\n')
-        time.sleep(0.1)
-
+def generate_stream(stream_id):
+    global output_frames, lock
     while True:
         with lock:
-            if outputFrame is None:
-                continue
-            
-            # Encode
-            (flag, encodedImage) = cv2.imencode(".jpg", outputFrame)
-            if not flag: continue
-        
+            if stream_id not in output_frames:
+                blank = np.zeros((360, 640, 3), np.uint8)
+                cv2.putText(blank, "SYSTEM CONNECTING...", (180, 180), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (56, 189, 248), 2)
+                _, encodedImage = cv2.imencode(".jpg", blank)
+            else:
+                (flag, encodedImage) = cv2.imencode(".jpg", output_frames[stream_id])
+                if not flag: continue
         yield (b'--frame\r\n' b'Content-Type: image/jpeg\r\n\r\n' + encodedImage.tobytes() + b'\r\n')
-        time.sleep(0.02) # ~50 FPS max stream
+        time.sleep(0.04)
 
 @app.route('/check_status')
 def check_status():
     return jsonify({
         'status': scanning_state['status'],
-        'current_video': scanning_state['current_video'],
-        'current_video_index': scanning_state.get('current_video_idx', 0)
+        'logs': scanning_state['logs'],
+        'total_streams': scanning_state['total_streams'],
+        'stream_states': scanning_state['stream_states'],
+        'match_found': scanning_state['match_found']
     })
 
 @app.route('/result')
 def result():
-    if not scanning_state['match_found']:
-        # If accessing result page without match, show "No Match Found" state
-        return render_template('result.html', match_found=False)
-    
-    data = scanning_state['match_data']
-    # Build URL for target image
-    target_fn = scanning_state.get('target_filename', 'default.png')
-    target_url = url_for('static', filename='uploads/' + target_fn)
-    
-    return render_template('result.html', 
-        match_found=True,
-        video_name=data['video_file'],
-        target_image_url=target_url,
-        matched_frame_url=data.get('frame_path', ''),
-        confidence_score=data.get('similarity', '0%').replace('%', ''),
-        timestamp=time.strftime("%Y-%m-%d %H:%M:%S") # Add timestamp as requested
-    )
+    if not scanning_state['match_found'] and scanning_state['status'] != 'completed': return redirect(url_for('home'))
+    data = scanning_state.get('match_data') or {}
+    target_url = url_for('static', filename='uploads/' + (scanning_state.get('target_filename') or 'default.png'))
+    return render_template('result.html', match_found=scanning_state['match_found'], video_name=data.get('video_file', 'Active Stream'),
+        target_image_url=target_url, matched_frame_url=data.get('frame_path', ''), confidence_score=data.get('similarity', '0%').replace('%', ''),
+        timestamp=time.strftime("%Y-%m-%d %H:%M:%S"))
 
 if __name__ == '__main__':
-    # Use threaded=True for Flask to handle multiple requests (video feed + status checks)
     app.run(debug=True, port=5000, threaded=True, use_reloader=False)

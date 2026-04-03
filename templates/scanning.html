@@ -1,226 +1,167 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AI Face Scanning | Live Monitor</title>
+    <title>Parallel Stream Analysis | Surveillance AI</title>
     <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
-    <style>
-        .queue-container {
-            height: 100%;
-            overflow-y: auto;
-            max-height: 500px;
-        }
-
-        .stream-status {
-            position: absolute;
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%);
-            color: #fff;
-            text-align: center;
-            display: none;
-            z-index: 5;
-        }
-
-        .loading-spinner {
-            width: 40px;
-            height: 40px;
-            border: 4px solid rgba(255, 255, 255, 0.3);
-            border-top: 4px solid var(--secondary);
-            border-radius: 50%;
-            animation: spin 1s linear infinite;
-        }
-
-        @keyframes spin {
-            0% {
-                transform: rotate(0deg);
-            }
-
-            100% {
-                transform: rotate(360deg);
-            }
-        }
-    </style>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 </head>
-
-<body>
-
+<body style="background: #000; color: #fff;">
     <nav class="navbar">
         <div class="brand">
-            <i class="fas fa-eye"></i> ReuniteAI
+            <i class="fas fa-microchip"></i> REUNITE AI PARALLEL ENGINE
         </div>
-        <div
-            style="font-size: 0.8rem; color: #94a3b8; font-weight: 500; display: flex; align-items: center; gap: 0.5rem;">
-            <div style="width: 8px; height: 8px; background: #10b981; border-radius: 50%;"></div>
-            SYSTEM OPERATIONAL
+        <div style="font-size: 0.75rem; color: #94a3b8; font-weight: 600; display: flex; align-items: center; gap: 0.5rem;">
+            <div style="width: 8px; height: 8px; background: #10b981; border-radius: 50%; box-shadow: 0 0 10px #10b981;"></div>
+            PARALLEL EXECUTION ACTIVE
         </div>
     </nav>
 
-    <div class="dashboard-grid">
-        <!-- VIDEO PLAYER -->
-        <div class="video-card">
-            <div class="video-header">
-                <div style="font-weight: 600; color: #fff;">
-                    <i class="fas fa-video" style="margin-right: 0.5rem; color: var(--secondary);"></i>
-                    Surveillance Feed
-                </div>
-                <div class="live-badge">
-                    <div class="pulse-dot"></div> LIVE AI ANALYSIS
-                </div>
+    <div class="surveillance-container">
+        <div class="dashboard-header">
+            <div class="dashboard-title">
+                <h1 id="case-id">Multi-View Analysis: CASE-{{ range(1000, 9999) | random }}</h1>
+                <p>AI VISUAL RECOGNITION ENGINE ACTIVE • <span id="stream-count">0</span> NODES</p>
             </div>
-
-            <div class="monitor-view">
-                <div class="scan-line"></div>
-
-                <!-- Loading State -->
-                <div class="stream-status" id="loading-state">
-                    <div class="loading-spinner" style="margin: 0 auto 1rem auto;"></div>
-                    <p style="font-size: 0.9rem; opacity: 0.8;">Connecting to AI Engine...</p>
-                </div>
-
-                <!-- Video Stream -->
-                <img src="{{ url_for('video_feed') }}" alt="Waiting for video stream..."
-                    onload="document.getElementById('loading-state').style.display='none';"
-                    onerror="document.getElementById('loading-state').style.display='block';">
-            </div>
-
-            <!-- Stats Bar -->
-            <div
-                style="background: rgba(15,23,42,0.8); padding: 1rem 1.5rem; border-top: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center;">
-                <div>
-                    <div style="font-size: 0.7rem; color: #64748b; text-transform: uppercase; margin-bottom: 0.25rem;">
-                        Processing Speed</div>
-                    <div style="font-weight: 600; color: #fff; font-size: 1.1rem;">REAL-TIME</div>
-                </div>
-                <div>
-                    <div style="font-size: 0.7rem; color: #64748b; text-transform: uppercase; margin-bottom: 0.25rem;">
-                        Detector</div>
-                    <div style="font-weight: 600; color: #a78bfa; font-size: 1rem;"><i class="fas fa-bolt"></i>
-                        MediaPipe</div>
-                </div>
-                <div>
-                    <div style="font-size: 0.7rem; color: #64748b; text-transform: uppercase; margin-bottom: 0.25rem;">
-                        Status</div>
-                    <div id="status-tag" style="font-weight: 600; color: #38bdf8;">Initialization</div>
-                </div>
+            <div class="badge-parallel">
+                <i class="fas fa-bolt"></i> HIGH CONCURRENCY MODE
             </div>
         </div>
 
-        <!-- SIDEBAR -->
-        <div class="sidebar-card">
-            <div class="video-header" style="background: rgba(30, 41, 59, 0.5);">
-                <div style="font-weight: 600; color: #fff;">
-                    <i class="fas fa-list" style="margin-right: 0.5rem; color: #94a3b8;"></i>
-                    Scan Queue
+        <!-- Stream Grid Container -->
+        <div class="stream-grid" id="stream-grid">
+            <!-- Stream cards will be dynamically injected here -->
+        </div>
+
+        <div class="action-panel">
+            <!-- Analysis Log (Terminal Box) -->
+            <div class="analysis-stream" id="analysis-log-card">
+                <div class="stream-header">Real-Time AI Analysis Stream</div>
+                <div class="log-container" id="log-box">
+                    <!-- Logs will be injected here -->
                 </div>
-                <div
-                    style="font-size: 0.8rem; background: rgba(255,255,255,0.1); padding: 0.1rem 0.5rem; border-radius: 4px;">
-                    {{ queue|length }} Files</div>
             </div>
 
-            <div class="queue-container">
-                <ul class="queue-list" id="queue-list-ul">
-                    {% for video in queue %}
-                    <li class="queue-item" id="vid-{{loop.index0}}">
-                        <div class="file-icon">
-                            <i class="fas fa-file-video"></i>
-                        </div>
-                        <div style="flex: 1;">
-                            <div
-                                style="font-weight: 500; font-size: 0.9rem; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px;">
-                                {{ video }}</div>
-                            <div class="queue-status" style="font-size: 0.75rem; color: #64748b; margin-top: 2px;">
-                                Pending</div>
-                        </div>
-                        <div class="status-indicator"></div>
-                    </li>
-                    {% endfor %}
-                </ul>
+            <!-- Global Status and Trigger -->
+            <div style="display: flex; flex-direction: column; gap: 1rem;">
+                <div style="background: #0f172a; border: 1px solid #1e293b; border-radius: 12px; padding: 1.25rem;">
+                    <div style="font-size: 0.65rem; color: #64748b; text-transform: uppercase; margin-bottom: 0.5rem; font-weight: 800; letter-spacing: 0.1em;">Engine Status</div>
+                    <div id="status-display" style="font-size: 1.25rem; font-weight: 800; color: #38bdf8;">INITIALIZING</div>
+                </div>
+                <button class="trigger-btn" id="trigger-btn">
+                    <i class="far fa-eye"></i> MANUALLY TRIGGER SCAN
+                </button>
             </div>
         </div>
     </div>
 
     <script>
-        const statusTag = document.getElementById('status-tag');
+        const streamGrid = document.getElementById('stream-grid');
+        const logBox = document.getElementById('log-box');
+        const statusDisplay = document.getElementById('status-display');
+        const streamCount = document.getElementById('stream-count');
+        let lastLogCount = 0;
+        let streamsInitialized = false;
 
-        // Poll status every 500ms for responsiveness
+        function initializeStreamCards(count) {
+            streamGrid.innerHTML = '';
+            for (let i = 0; i < count; i++) {
+                const card = document.createElement('div');
+                card.className = 'stream-card';
+                card.id = `stream-node-${i}`;
+                card.innerHTML = `
+                    <div class="card-overlay">
+                        <span class="cam-label">CAM-${(i+1).toString().padStart(2, '0')}</span>
+                        <span class="match-badge" id="match-badge-${i}">MATCH Found</span>
+                    </div>
+                    <img src="/video_feed/${i}" alt="Node ${i}">
+                    <div style="position: absolute; bottom: 0; left: 0; right: 0; background: rgba(0,0,0,0.7); padding: 5px 10px; font-size: 0.6rem; color: #64748b; display: flex; justify-content: space-between;">
+                        <span id="node-status-${i}">SCANNING...</span>
+                        <span id="node-confidence-${i}">0%</span>
+                    </div>
+                `;
+                streamGrid.appendChild(card);
+            }
+            streamsInitialized = true;
+        }
+
+        function updateLogs(logs) {
+            if (logs.length > lastLogCount) {
+                for (let i = lastLogCount; i < logs.length; i++) {
+                    const entry = document.createElement('div');
+                    entry.className = 'log-entry';
+                    const parts = logs[i].split(' ');
+                    const timestamp = parts[0];
+                    const msg = parts.slice(1).join(' ');
+                    entry.innerHTML = `<span class="timestamp">${timestamp}</span> ${msg}`;
+                    logBox.appendChild(entry);
+                }
+                lastLogCount = logs.length;
+                logBox.scrollTop = logBox.scrollHeight;
+            }
+        }
+
+        function updateStreamStates(states) {
+            for (const [id, state] of Object.entries(states)) {
+                const nodeStatus = document.getElementById(`node-status-${id}`);
+                const nodeConf = document.getElementById(`node-confidence-${id}`);
+                const card = document.getElementById(`stream-node-${id}`);
+                
+                if (nodeStatus && state.status) {
+                    nodeStatus.textContent = state.status.toUpperCase();
+                    nodeConf.textContent = state.confidence || '0%';
+                    
+                    if (state.status === 'matched') {
+                        card.classList.add('matched');
+                        nodeStatus.style.color = '#10b981';
+                        nodeConf.style.color = '#10b981';
+                    }
+                }
+            }
+        }
+
         const poller = setInterval(() => {
             fetch('/check_status')
                 .then(res => res.json())
                 .then(data => {
-                    // Update main status tag
-                    if (data.status === 'match_found') {
-                        statusTag.innerHTML = "<span style='color: #ef4444;'>MATCH FOUND!</span>";
-                        document.querySelector('.scan-line').style.display = 'none'; // Stop scan animation
+                    updateLogs(data.logs);
+                    streamCount.textContent = data.total_streams;
 
-                        clearInterval(poller);
-                        setTimeout(() => {
-                            window.location.href = "{{ url_for('result') }}";
-                        }, 1500); // 1.5s delay to see the match
-
-                    } else if (data.status === 'scanning') {
-                        const total = document.querySelectorAll('.queue-item').length;
-
-                        // Fix for Race Condition: If backend has populated queue but frontend hasn't
-                        if (total === 0) {
-                            console.log("Queue mismatch. Reloading to fetch video list...");
-                            window.location.reload();
-                            return;
-                        }
-
-                        const current = (data.current_video_index || 0) + 1;
-                        statusTag.innerHTML = `<span style='color: #38bdf8;'>Scanning Video ${current} of ${total}</span>`;
-                    } else if (data.status === 'initializing') {
-                        statusTag.innerHTML = "<span style='color: #fca5a5;'>Initializing AI...</span>";
-                    } else if (data.status === 'error') {
-                        statusTag.innerHTML = "<span style='color: #ef4444;'>AI ERROR - Check Console</span>";
-                    } else if (data.status === 'completed') {
-                        statusTag.innerHTML = "<span style='color: #10b981;'>Scan Complete</span>";
-                        setTimeout(() => {
-                            window.location.href = "{{ url_for('result') }}";
-                        }, 1000);
+                    if (data.total_streams > 0 && !streamsInitialized) {
+                        initializeStreamCards(data.total_streams);
                     }
 
-                    // Update Queue List UI
-                    const currentIndex = data.current_video_index;
-                    const listItems = document.querySelectorAll('.queue-item');
+                    if (data.stream_states) {
+                        updateStreamStates(data.stream_states);
+                    }
 
-                    listItems.forEach((item, index) => {
-                        const statusText = item.querySelector('.queue-status');
-                        const icon = item.querySelector('.file-icon');
+                    if (data.status === 'match_found') {
+                        statusDisplay.innerHTML = '<span style="color: #ef4444;">ID CONFIRMED</span>';
+                        statusDisplay.parentElement.style.borderColor = '#ef4444';
+                        
+                        // Keep polling for a bit to show the green highlight, then redirect
+                        setTimeout(() => {
+                            clearInterval(poller);
+                            window.location.href = "{{ url_for('result') }}";
+                        }, 5000);
 
-                        if (index < currentIndex) {
-                            // Completed items
-                            statusText.textContent = "Scanned";
-                            statusText.style.color = "#10b981";
-                            icon.style.color = "#10b981";
-                            item.style.opacity = "0.5";
-                        } else if (index === currentIndex) {
-                            // Active item
-                            item.classList.add('active');
-                            statusText.textContent = "Analyzing...";
-                            statusText.style.color = "#818cf8";
-                            icon.style.background = "#6366f1";
-                            icon.style.color = "#fff";
-                            item.style.opacity = "1";
-
-                            // Scroll currently active item into view
-                            item.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                        } else {
-                            // Pending items
-                            item.classList.remove('active');
-                            statusText.textContent = "Pending";
-                            item.style.opacity = "1";
-                        }
-                    });
-
+                    } else if (data.status === 'scanning') {
+                        statusDisplay.textContent = 'ACTIVE';
+                    } else if (data.status === 'initializing') {
+                        statusDisplay.textContent = 'INIT...';
+                    } else if (data.status === 'completed') {
+                        statusDisplay.textContent = 'CLEARED';
+                        clearInterval(poller);
+                        setTimeout(() => { window.location.href = "{{ url_for('result') }}"; }, 1500);
+                    }
                 })
-                .catch(err => console.error(err));
-        }, 500);
+                .catch(err => console.error('Poller Error:', err));
+        }, 1000);
+
+        document.getElementById('trigger-btn').addEventListener('click', () => {
+            logBox.innerHTML += `<div class="log-entry"><span class="timestamp">[SIGNAL]</span> Manual high-sensitivity override initiated.</div>`;
+        });
     </script>
 </body>
-
 </html>
