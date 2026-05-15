@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -7,6 +8,7 @@
     <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 </head>
+
 <body style="background: #000;">
     <nav class="navbar">
         <div class="brand">
@@ -24,11 +26,13 @@
                 <p style="color: #64748b; font-size: 0.9rem;">Date: {{ timestamp }}</p>
             </div>
             {% if match_found %}
-            <div style="background: rgba(16, 185, 129, 0.1); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3); padding: 0.5rem 1rem; border-radius: 8px; font-weight: 700;">
+            <div
+                style="background: rgba(16, 185, 129, 0.1); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3); padding: 0.5rem 1rem; border-radius: 8px; font-weight: 700;">
                 <i class="fas fa-check-circle"></i> POSITIVE MATCH
             </div>
             {% else %}
-            <div style="background: rgba(239, 68, 68, 0.1); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.3); padding: 0.5rem 1rem; border-radius: 8px; font-weight: 700;">
+            <div
+                style="background: rgba(239, 68, 68, 0.1); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.3); padding: 0.5rem 1rem; border-radius: 8px; font-weight: 700;">
                 <i class="fas fa-times-circle"></i> NO MATCH DETECTED
             </div>
             {% endif %}
@@ -38,14 +42,21 @@
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; margin-bottom: 3rem;">
             <!-- Target Card -->
             <div class="status-card" style="padding: 1rem; background: #0f172a;">
-                <div style="font-size: 0.65rem; color: #64748b; text-transform: uppercase; margin-bottom: 1rem; font-weight: 800; letter-spacing: 0.1em;">Target Identity</div>
-                <img src="{{ target_image_url }}" alt="Target" style="width: 100%; border-radius: 8px; border: 1px solid #1e293b;">
+                <div
+                    style="font-size: 0.65rem; color: #64748b; text-transform: uppercase; margin-bottom: 1rem; font-weight: 800; letter-spacing: 0.1em;">
+                    Target Identity</div>
+                <img src="{{ target_image_url }}" alt="Target"
+                    style="width: 100%; border-radius: 8px; border: 1px solid #1e293b;">
             </div>
 
             <!-- Evidence Card -->
-            <div class="status-card" style="padding: 1rem; border-color: #10b981; box-shadow: 0 0 30px rgba(16, 185, 129, 0.1);">
-                <div style="font-size: 0.65rem; color: #10b981; text-transform: uppercase; margin-bottom: 1rem; font-weight: 800; letter-spacing: 0.1em;">Evidence Captured</div>
-                <img src="{{ matched_frame_url }}" alt="Evidence" style="width: 100%; border-radius: 8px; border: 1px solid #10b981;">
+            <div class="status-card"
+                style="padding: 1rem; border-color: #10b981; box-shadow: 0 0 30px rgba(16, 185, 129, 0.1);">
+                <div
+                    style="font-size: 0.65rem; color: #10b981; text-transform: uppercase; margin-bottom: 1rem; font-weight: 800; letter-spacing: 0.1em;">
+                    Evidence Captured</div>
+                <img src="{{ matched_frame_url }}" alt="Evidence"
+                    style="width: 100%; border-radius: 8px; border: 1px solid #10b981;">
             </div>
         </div>
 
@@ -53,15 +64,18 @@
             <div class="stream-header">Biometric Verification Report</div>
             <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 2rem; padding: 1rem 0;">
                 <div>
-                    <p style="color: #64748b; font-size: 0.7rem; text-transform: uppercase; font-weight: 800;">Similarity Score</p>
+                    <p style="color: #64748b; font-size: 0.7rem; text-transform: uppercase; font-weight: 800;">
+                        Similarity Score</p>
                     <p style="color: #10b981; font-size: 1.5rem; font-weight: 800;">{{ confidence_score }}%</p>
                 </div>
                 <div>
-                    <p style="color: #64748b; font-size: 0.7rem; text-transform: uppercase; font-weight: 800;">Verification</p>
+                    <p style="color: #64748b; font-size: 0.7rem; text-transform: uppercase; font-weight: 800;">
+                        Verification</p>
                     <p style="color: #fff; font-size: 1.25rem; font-weight: 700;">AUTHENTICATED</p>
                 </div>
                 <div>
-                    <p style="color: #64748b; font-size: 0.7rem; text-transform: uppercase; font-weight: 800;">Source Stream</p>
+                    <p style="color: #64748b; font-size: 0.7rem; text-transform: uppercase; font-weight: 800;">Source
+                        Stream</p>
                     <p style="color: #fff; font-size: 1rem; font-weight: 600;">{{ video_name }}</p>
                 </div>
             </div>
@@ -70,15 +84,19 @@
         <div style="text-align: center; padding: 5rem 0;">
             <i class="fas fa-face-frown" style="font-size: 4rem; color: #1e293b; margin-bottom: 2rem;"></i>
             <h2 style="color: #fff;">Scanning Completed - No Match Found</h2>
-            <p style="color: #64748b; max-width: 500px; margin: 1rem auto;">The AI engine successfully cross-referenced the biometric signature across all nodes. No high-confidence matches were identified in the current footage archive.</p>
+            <p style="color: #64748b; max-width: 500px; margin: 1rem auto;">The AI engine successfully cross-referenced
+                the biometric signature across all nodes. No high-confidence matches were identified in the current
+                footage archive.</p>
         </div>
         {% endif %}
 
         <div style="text-align: center;">
-            <a href="{{ url_for('home') }}" class="trigger-btn" style="text-decoration: none; display: inline-flex; width: auto; padding: 1rem 3rem;">
+            <a href="{{ url_for('home') }}" class="trigger-btn"
+                style="text-decoration: none; display: inline-flex; width: auto; padding: 1rem 3rem;">
                 <i class="fas fa-redo"></i> New Investigation
             </a>
         </div>
     </div>
 </body>
+
 </html>

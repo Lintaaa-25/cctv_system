@@ -14,6 +14,49 @@ import queue
 app = Flask(__name__)
 app.secret_key = secrets.token_hex(16)
 
+def calculate_cosine_distance(embedding1, embedding2):
+    t = np.array(embedding1)
+    c = np.array(embedding2)
+    dot = np.dot(t, c)
+    norm_t = np.linalg.norm(t)
+    norm_c = np.linalg.norm(c)
+    if norm_t > 0 and norm_c > 0:
+        return 1 - (dot / (norm_t * norm_c))
+    return 2.0
+
+def extract_triad_signatures(img_path, model_name):
+    """Generates 3 biometric signatures: Original, Flipped, and Contrast-Enhanced (CLAHE)."""
+    try:
+        with ai_lock:
+            # 1. Original
+            embeds_o = DeepFace.represent(img_path=img_path, model_name=model_name, detector_backend="yunet", enforce_detection=True, align=True)
+            if not embeds_o: return None
+            sig_o = embeds_o[0]["embedding"]
+            
+            # Load image for augmentation
+            img = cv2.imread(img_path)
+            if img is None: return [sig_o]
+            
+            # 2. Flipped
+            img_f = cv2.flip(img, 1)
+            embeds_f = DeepFace.represent(img_path=img_f, model_name=model_name, detector_backend="yunet", enforce_detection=False, align=True)
+            sig_f = embeds_f[0]["embedding"] if embeds_f else sig_o
+            
+            # 3. Forensic CLAHE
+            lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+            l, a, b = cv2.split(lab)
+            clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8,8))
+            cl = clahe.apply(l)
+            limg = cv2.merge((cl,a,b))
+            img_c = cv2.cvtColor(limg, cv2.COLOR_LAB2BGR)
+            embeds_c = DeepFace.represent(img_path=img_c, model_name=model_name, detector_backend="yunet", enforce_detection=False, align=True)
+            sig_c = embeds_c[0]["embedding"] if embeds_c else sig_o
+            
+            return [sig_o, sig_f, sig_c]
+    except Exception as e:
+        add_log(f"Warning: Signature extraction failed for {model_name}: {e}")
+        return None
+
 # --- PATHS ---
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_FOLDER = os.path.join(BASE_DIR, 'static', 'uploads')
@@ -31,7 +74,7 @@ app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
 output_frames = {}
 lock = threading.Lock()
 logs_lock = threading.Lock()
-ai_lock = threading.Lock()
+ai_lock = threading.RLock() # RECURSIVE LOCK to prevent deadlocks in nested AI logic
 
 scanning_state = {
     'active': False,
@@ -40,7 +83,8 @@ scanning_state = {
     'stream_states': {},
     'match_found': False,
     'match_data': None,
-    'target_embedding': None,
+    'target_embedding_a': None,
+    'target_embedding_f': None,
     'logs': [],
     'total_streams': 0,
     'target_filename': None
@@ -74,7 +118,7 @@ def open_video_capture(path):
         cap.release()
     return None
 
-def scan_single_video(video_file, stream_idx, target_embedding):
+def scan_single_video(video_file, stream_idx, target_emb_a, target_emb_f):
     global scanning_state, output_frames
     
     add_log(f"Initializing CAM-{stream_idx+1}: {video_file}...")
@@ -99,12 +143,12 @@ def scan_single_video(video_file, stream_idx, target_embedding):
             
             frame_count += 1
             
-            # Process every 5th frame for better accuracy without dropping frames arbitrarily
-            if frame_count % 5 == 0:
+            # Process every 10th frame (Optimized for Multi-Stream Stability)
+            if frame_count % 10 == 0:
                 try:
-                    # Resize to keep inference somewhat fast
+                    # Resize to 800 for high-precision face detection without stalling CPU
                     h, w = frame.shape[:2]
-                    target_w = 640
+                    target_w = 800
                     if w > target_w:
                         r = target_w / float(w)
                         dim = (target_w, int(h * r))
@@ -113,82 +157,110 @@ def scan_single_video(video_file, stream_idx, target_embedding):
                         display_frame = frame.copy()
 
                     with ai_lock:
-                        # OpenCV is highly reliable for general crowds
+                        # YuNet is the state-of-the-art for fast and accurate small-face detection
                         face_objs = DeepFace.extract_faces(
                             img_path=display_frame,
-                            detector_backend='opencv',
+                            detector_backend='yunet', 
                             enforce_detection=False,
-                            align=False
+                            align=True
                         )
 
                     for obj in face_objs:
-                        # Filter obvious false blobs
+                        # YuNet confidence check
                         if obj.get('confidence', 1.0) < 0.5:
                             continue
                             
                         area = obj['facial_area']
                         x, y, w, h = area['x'], area['y'], area['w'], area['h']
+                        face_aligned = obj['face']
                         
-                        cv2.rectangle(display_frame, (x, y), (x+w, y+h), (255, 0, 0), 2)
-                        
-                        face_crop = display_frame[y:y+h, x:x+w]
-                        
-                        if face_crop.size > 0:
+                        if face_aligned.size > 0:
                             with ai_lock:
+                                # Standard forensic representation
                                 emb_result = DeepFace.represent(
-                                    img_path=face_crop,
+                                    img_path=face_aligned,
                                     model_name="ArcFace", 
                                     detector_backend="skip",
-                                    enforce_detection=False
+                                    enforce_detection=False,
+                                    align=False
                                 )
-                            curr_emb = emb_result[0]["embedding"]
-                            
-                            t = np.array(target_embedding)
-                            c = np.array(curr_emb)
-                            
-                            dot = np.dot(t, c)
-                            norm_t = np.linalg.norm(t)
-                            norm_c = np.linalg.norm(c)
-                            
-                            if norm_t > 0 and norm_c > 0:
-                                distance = 1 - (dot / (norm_t * norm_c)) 
-                            else:
-                                distance = 2.0
+                                curr_emb_a = emb_result[0]["embedding"]
+                                # Compare against all 3 triad signatures (Original, Flipped, CLAHE)
+                                dists_a = [calculate_cosine_distance(s, curr_emb_a) for s in target_emb_a]
+                                dist_a = min(dists_a)
                                 
-                            cv2.putText(display_frame, f"{distance:.2f}", (x, y-5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0,0,255), 1)
+                                # Feedback for the operator
+                                cv2.rectangle(display_frame, (x, y), (x+w, y+h), (255, 0, 0), 2)
+                                cv2.putText(display_frame, f"A:{dist_a:.2f}", (x, y-5), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0,0,255), 1)
 
-                            # ArcFace default cosine threshold is 0.68
-                            distance_threshold = 0.68
-                            if distance < distance_threshold:
-                                confidence = max(0, min(100, (1.0 - (distance / distance_threshold)) * 100))
+                                # TIERED VERIFICATION LOGIC
+                                # Case 1: Potential Candidate Hit
+                                if dist_a < 0.75:
+                                    add_log(f"Forensic Hit on CAM-{stream_idx+1}: ArcFace Similarity {dist_a:.2f}...")
                                 
-                                cv2.rectangle(display_frame, (x, y), (x+w, y+h), (0, 255, 0), 2)
-                                cv2.putText(display_frame, f"MATCH! ({int(confidence)}%)", (x, y-10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0,255,0), 2)
-                                
-                                add_log(f"ALERT: High confidence match ({int(confidence)}%) found on CAM-{stream_idx+1}!")
-                                
-                                match_file = f"match_{stream_idx}_{int(time.time())}.jpg"
-                                try:
-                                    cv2.imwrite(os.path.join(FRAMES_FOLDER, match_file), display_frame)
-                                except: pass
-
-                                with lock:
-                                    scanning_state['match_data'] = {
-                                        'video_file': video_file,
-                                        'similarity': f"{int(confidence)}%",
-                                        'frame_path': f"static/frames/{match_file}",
-                                        'stream_idx': stream_idx
-                                    }
-                                    scanning_state['stream_states'][stream_idx]['status'] = 'matched'
-                                    scanning_state['stream_states'][stream_idx]['confidence'] = int(confidence)
-                                    scanning_state['match_found'] = True
-                                    scanning_state['status'] = 'match_found'
-                                
-                                with lock:
-                                    output_frames[stream_idx] = display_frame.copy()
+                                # Case 2: Deep Auditor Check
+                                if dist_a < 0.70:
+                                    with ai_lock:
+                                        # Cross-verify with Facenet512
+                                        emb_result_f = DeepFace.represent(
+                                            img_path=face_aligned,
+                                            model_name="Facenet512", 
+                                            detector_backend="skip",
+                                            enforce_detection=False,
+                                            align=False
+                                        )
+                                    curr_emb_f = emb_result_f[0]["embedding"]
+                                    dists_f = [calculate_cosine_distance(s, curr_emb_f) for s in target_emb_f]
+                                    dist_f = min(dists_f)
                                     
-                                time.sleep(2)
-                                return 
+                                    cv2.putText(display_frame, f"F:{dist_f:.2f}", (x, y+h+15), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255,255,0), 1)
+
+                                    # ENSEMBLE DECISION (Extreme Precision)
+                                    # Confirm match IF:
+                                    # 1. ArcFace is extremely strong (< 0.55)
+                                    # 2. OR Both models agree closely (A < 0.65 AND F < 0.60)
+                                    # This avoids the "wrong face" matches.
+                                    is_match = (dist_a < 0.55) or (dist_a < 0.65 and dist_f < 0.60)
+                                    
+                                    if is_match:
+                                        # Calculate confidence
+                                        confidence = int(((1.0 - dist_a/0.8) + (1.0 - dist_f/0.8)) / 2 * 100)
+                                        confidence = max(65, min(99, confidence))
+                                        
+                                        cv2.rectangle(display_frame, (x, y), (x+w, y+h), (0, 255, 0), 2)
+                                        cv2.putText(display_frame, f"MATCH! ({int(confidence)}%)", (x, y-10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0,255,0), 2)
+                                        
+                                        add_log(f"ALERT: Identity Confirmed! Confidence: {int(confidence)}% on CAM-{stream_idx+1}!")
+                                        
+                                        match_file = f"match_{stream_idx}_{int(time.time())}.jpg"
+                                        try:
+                                            cv2.imwrite(os.path.join(FRAMES_FOLDER, match_file), display_frame)
+                                        except: pass
+
+                                        with lock:
+                                            scanning_state['match_data'] = {
+                                                'video_file': video_file,
+                                                'similarity': f"{int(confidence)}%",
+                                                'frame_path': f"static/frames/{match_file}",
+                                                'stream_idx': stream_idx
+                                            }
+                                            scanning_state['stream_states'][stream_idx]['status'] = 'matched'
+                                            scanning_state['stream_states'][stream_idx]['confidence'] = int(confidence)
+                                            scanning_state['match_found'] = True
+                                            scanning_state['status'] = 'match_found'
+                                        
+                                        with lock:
+                                            output_frames[stream_idx] = display_frame.copy()
+                                            
+                                        time.sleep(2)
+                                        return 
+                                    else:
+                                        # False positive rejection
+                                        if dist_a < 0.70:
+                                            add_log(f"Candidate Rejected on CAM-{stream_idx+1}: Secondary Model Mismatch (F:{dist_f:.2f})")
+                                            # Heartbeat log to show scanning continues
+                                            if frame_count % 100 == 0:
+                                                add_log(f"CAM-{stream_idx+1}: Scanning in progress...")
                 except Exception as e:
                     pass
             else:
@@ -219,14 +291,20 @@ def scanner_thread_func(target_path):
     add_log("Launching parallel multi-view analysis across maximum 10 workers...")
     sanitize_filenames()
     
-    # 1. Target Embed
+    # 1. Target Embed (Triad Signature Audit)
     try:
-        add_log("Target identification signature extraction...")
-        # Use ArcFace as the user requested ArcFace/DeepFace
-        with ai_lock:
-            embeds = DeepFace.represent(img_path=target_path, model_name="ArcFace", detector_backend="opencv", enforce_detection=False)
-        target_embedding = embeds[0]["embedding"]
-        scanning_state['target_embedding'] = target_embedding
+        add_log("Target identification Triad Signature extraction (Original, Flipped, CLAHE)...")
+        target_emb_a = extract_triad_signatures(target_path, "ArcFace")
+        target_emb_f = extract_triad_signatures(target_path, "Facenet512")
+        
+        if not target_emb_a or not target_emb_f:
+            add_log("ERROR: No face detected in target photo. Please use a clearer photo.")
+            scanning_state['status'] = 'completed'
+            scanning_state['active'] = False
+            return
+            
+        scanning_state['target_embedding_a'] = target_emb_a
+        scanning_state['target_embedding_f'] = target_emb_f
     except Exception as e:
         add_log(f"Critical Initialization Failure: {e}")
         scanning_state['status'] = 'error'
@@ -246,8 +324,9 @@ def scanner_thread_func(target_path):
             output_frames[i] = blank
 
     # 3. Start Producers on threads directly matching faces
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(10, len(video_list)) if video_list else 1) as executor:
-        futures = {executor.submit(scan_single_video, v, i, target_embedding): i for i, v in enumerate(video_list)}
+    # IMPORTANT: 4 parallel workers is the safe limit for most multi-core CPUs running dual-AI models
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(video_list)) if video_list else 1) as executor:
+        futures = {executor.submit(scan_single_video, v, i, target_emb_a, target_emb_f): i for i, v in enumerate(video_list)}
         concurrent.futures.wait(futures)
 
     if not scanning_state['match_found']:
